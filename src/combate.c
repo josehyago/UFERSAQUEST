@@ -122,12 +122,25 @@ void liberarBancoPerguntas(Pergunta *banco){
 bool inicializarCombate(EstadoCombate *c){
     c->banco = criarBancoPerguntas(&c->qtdPerguntas);
     c->perguntaAtual = 0;
+    iniciarCombate(c); // se o banco falhou, qtdPerguntas é 0 e o laço interno não faz nada
+    return c->banco != NULL;
+}
+
+// FUNÇÃO: iniciarCombate
+// PARÂMETROS: c - estado do combate (o banco de perguntas já deve existir).
+// POR QUE: inicializarCombate roda uma vez por partida, mas cada batalha precisa começar "limpa": sem o resto do cronômetro, sem mensagem antiga e sem alternativas escondidas na batalha anterior.
+// PARA QUE SERVE: chamada na hora em que a jogadora encosta num inimigo. Zera o cronômetro, a mensagem e esconde nenhuma alternativa. A pergunta atual NÃO volta ao início: segue a rotação do banco.
+void iniciarCombate(EstadoCombate *c){
+    // Todas as alternativas voltam a ficar visíveis.
+    for (int p = 0; p < c->qtdPerguntas; p++){
+        for (int k = 0; k < 4; k++) c->banco[p].opcaoOculta[k] = false;
+    }
+
     c->tempoMensagem = 0.0f;
-    c->tempoRestante = TEMPO_LIMITE_PERGUNTA; // Inicializa o cronômetro com 10 segundos
+    c->tempoRestante = TEMPO_LIMITE_PERGUNTA; // cronômetro cheio
     c->mensagem[0] = '\0';
     c->corMensagem = BLANK;
     c->mudarPergunta = false;
-    return c->banco != NULL;
 }
 
 // FUNÇÃO: liberarCombate
@@ -268,11 +281,8 @@ static void desenharInterfaceCombate(const EstadoCombate *c, const Pergunta *p, 
     // Imagem do inimigo, centralizada na área livre entre os status (y=70) e a caixa da pergunta.
     int areaTopo = 70;
     int areaAltura = cy - areaTopo - 10;
-    float escala = (float)areaAltura / i->textura.height;   // mantém a proporção da imagem
-    float larguraImg = i->textura.width * escala;
-    Rectangle origem  = { 0, 0, (float)i->textura.width, (float)i->textura.height };
-    Rectangle destino = { (L - larguraImg) / 2, (float)areaTopo, larguraImg, (float)areaAltura };
-    DrawTexturePro(i->textura, origem, destino, (Vector2){ 0, 0 }, 0.0f, WHITE);
+    int areaLargura = L / 2;
+    desenharSpriteInimigo(i, (Rectangle){ (L - areaLargura) / 2.0f, (float)areaTopo, (float)areaLargura, (float)areaAltura });
     
     DrawRectangle(cx, cy, cw, ch, LIGHTGRAY);
     DrawRectangleLines(cx, cy, cw, ch, DARKGRAY);

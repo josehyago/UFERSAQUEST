@@ -11,4 +11,7 @@
 
 typedef struct Jogador Jogador;
 
+// Estados possíveis do jogo
+typedef enum { ESTADO_MENU, ESTADO_EXPLORACAO, ESTADO_INVENTARIO, ESTADO_COMBATE, ESTADO_GAMEOVER, ESTADO_PAUSA, ESTADO_VITORIA } EstadoJogo;
+
 #endif

@@ -36,6 +36,7 @@ typedef enum { COMBATE_EM_ANDAMENTO, COMBATE_VITORIA, COMBATE_DERROTA } Resultad
 Pergunta* criarBancoPerguntas(int *qtdPerguntas);
 void liberarBancoPerguntas(Pergunta *banco);
 bool inicializarCombate(EstadoCombate *c);
+void iniciarCombate(EstadoCombate *c);
 void liberarCombate(EstadoCombate *c);
 bool resolverTurno(Jogador *j, Inimigo *i, EstadoCombate *c, int escolha);
 ResultadoCombate atualizarCombate(EstadoCombate *c, Jogador *j, Inimigo *i);

@@ -1,6 +1,7 @@
 // Entidades.c
 #include <stdio.h>
 #include "entidades.h"
+#include "ui.h"
 
 // FUNÇÃO: inicializarJogador
 // PARÂMETROS: j - ponteiro para o jogador a preencher; posInicial - posição (pixels) onde ele nasce.
@@ -21,16 +22,83 @@ void inicializarJogador(Jogador *j, Vector2 posInicial){
     j->espelharSprite = false;
 }
 
-// FUNÇÃO: inicializarInimigo
-// PARÂMETROS: i - ponteiro para o inimigo a preencher; posInicial - onde ele fica; nome - nome exibido.
-// POR QUE: mesmo motivo de inicializarJogador, e assim dá para criar vários inimigos com a mesma função.
-// PARA QUE SERVE: define nome, vida, posição e tamanho do inimigo e o marca como vivo.
-void inicializarInimigo(Inimigo *i, Vector2 posInicial, const char *nome){
-    snprintf(i->nome, sizeof(i->nome), "%s", nome); // copia o nome (que vem de fora) com limite de tamanho
-    i->hp = 60;           // vida do inimigo
-    i->pos = posInicial;  // posição inicial
-    i->tamanho = 140.0f;   // lado do quadrado do inimigo
-    i->ativo = true;      // começa vivo
+// Dados fixos de cada inimigo. O inimigo da fase N é a posição N-1 desta tabela.
+// Para trocar nome, vida ou sprite de um inimigo, é só mudar a linha dele. Sprites que ainda não existem não travam o jogo.
+typedef struct{
+    const char *nome;   // nome mostrado no combate (máximo 19 letras)
+    const char *sprite; // arquivo da imagem
+    int hp;             // vida inicial
+    bool boss;          // true = chefe final
+} DadosInimigo;
+
+#define PASTA_SPRITES "../assets/images/"
+
+static const DadosInimigo CATALOGO[MAX_FASES] = {
+    { "Bug de C",         PASTA_SPRITES "bug_de_c.png",         60,  false },
+    { "Ponteiro Nulo",    PASTA_SPRITES "ponteiro_nulo.png",    60,  false },
+    { "naodef",           PASTA_SPRITES "naodef.png",           80,  false },
+    { "Loop Infinito",    PASTA_SPRITES "loop_infinito.png",    80,  false },
+    { "naodef",           PASTA_SPRITES "naodef.png",           100, false },
+    { "Segfault Sombrio", PASTA_SPRITES "segfault_sombrio.png", 100, false },
+    { "naodef",           PASTA_SPRITES "naodef.png",           120, false },
+    { "naodef",           PASTA_SPRITES "naodef.png",           120, false },
+    { "naodef",           PASTA_SPRITES "naodef.png",           140, false },
+    { "naodef",           PASTA_SPRITES "naodef.png",           180, true  }
+};
+
+// FUNÇÃO: carregarTexturaInimigo
+// PARÂMETROS: fase - fase do inimigo (1 a MAX_FASES).
+// POR QUE: cada inimigo tem a sua própria imagem, definida na tabela CATALOGO.
+// PARA QUE SERVE: RETORNA a textura do inimigo da fase, ou uma textura inválida (id 0) se o arquivo ainda não existir. Quem chamou deve descarregar com UnloadTexture ao fechar o jogo.
+Texture2D carregarTexturaInimigo(int fase){
+    if (fase < 1 || fase > MAX_FASES) return (Texture2D){ 0 };
+    return carregarTexturaOpcional(CATALOGO[fase - 1].sprite);
+}
+
+// FUNÇÃO: inicializarInimigo (uso interno deste arquivo)
+// PARÂMETROS: i - inimigo a preencher; dados - linha do CATALOGO; fase - fase onde ele vive; lin e col - tile onde ele nasce; textura - imagem dele.
+// POR QUE: toda struct precisa de valores iniciais, e o nome, a vida e o tipo vêm do catálogo.
+// PARA QUE SERVE: preenche o inimigo e o posiciona no centro do tile (lin, col), com a hitbox centralizada nele. A textura é só copiada (struct leve).
+static void inicializarInimigo(Inimigo *i, const DadosInimigo *dados, int fase, int lin, int col, Texture2D textura){
+    snprintf(i->nome, sizeof(i->nome), "%s", dados->nome); // copia o nome com limite de tamanho
+    i->hp = dados->hp;
+    i->boss = dados->boss;
+    i->tamanho = 140.0f;   // lado do sprite do inimigo
+    i->hitbox = 80.0f;     // colisão menor que o sprite e que 1 tile (100px), para caber em corredores
+
+    // Centro do tile onde ele nasce; a hitbox (colada na base do sprite) fica centralizada nele.
+    float centroX = col * MAPA_TILE_SIZE + MAPA_TILE_SIZE / 2.0f;
+    float centroY = lin * MAPA_TILE_SIZE + MAPA_TILE_SIZE / 2.0f;
+    i->pos = (Vector2){ centroX - i->tamanho / 2.0f, centroY - i->tamanho + i->hitbox / 2.0f };
+    i->spawn = i->pos;     // lembra de onde veio
+
+    i->fase = fase;        // fase em que ele aparece
+    i->ativo = true;       // começa vivo
+    i->textura = textura;  // imagem própria
+}
+
+// FUNÇÃO: adicionarInimigoDaFase
+// PARÂMETROS: vetor - vetor de inimigos; qtd - ponteiro para a quantidade em uso (é alterada aqui); fase - fase do inimigo; lin e col - tile onde ele nasce (marcação do mapa); textura - imagem dele.
+// POR QUE: cada fase tem o seu inimigo (nome, vida e sprite vêm do CATALOGO) e o vetor tem tamanho fixo (MAX_INIMIGOS).
+// PARA QUE SERVE: cria o inimigo da fase na próxima posição livre do vetor. RETORNA false se o vetor estiver cheio ou a fase for inválida.
+bool adicionarInimigoDaFase(Inimigo *vetor, int *qtd, int fase, int lin, int col, Texture2D textura){
+    if (*qtd >= MAX_INIMIGOS || fase < 1 || fase > MAX_FASES) return false;
+
+    inicializarInimigo(&vetor[*qtd], &CATALOGO[fase - 1], fase, lin, col, textura);
+    (*qtd)++;
+    return true;
+}
+
+// FUNÇÃO: faseTemInimigoVivo
+// PARÂMETROS: vetor e qtd - os inimigos e quantos existem; fase - fase a verificar.
+// POR QUE: as portas de uma fase abrem quando não resta nenhum inimigo vivo nela.
+// PARA QUE SERVE: RETORNA true se ainda existe algum inimigo vivo na fase.
+// COMPLEXIDADE: O(n), n = quantidade de inimigos.
+bool faseTemInimigoVivo(const Inimigo *vetor, int qtd, int fase){
+    for (int k = 0; k < qtd; k++){
+        if (vetor[k].ativo && vetor[k].fase == fase) return true;
+    }
+    return false;
 }
 
 // FUNÇÃO: obterHitbox
@@ -43,6 +111,19 @@ Rectangle obterHitbox(const Jogador *j){
         j->pos.y + (j->tamanho - j->hitbox),        // y: base da hitbox alinhada com a base do sprite
         j->hitbox,                                  // largura da colisão
         j->hitbox                                   // altura da colisão
+    };
+}
+
+// FUNÇÃO: obterHitboxInimigo
+// PARÂMETROS: i - ponteiro (somente leitura) para o inimigo.
+// POR QUE: o sprite (140px) é maior que um tile (100px); com ele inteiro como colisão o inimigo nunca caberia num corredor e encostaria na jogadora de longe.
+// PARA QUE SERVE: RETORNA o retângulo de colisão do inimigo, centralizado na horizontal e colado na base do sprite (igual à hitbox da jogadora).
+Rectangle obterHitboxInimigo(const Inimigo *i){
+    return (Rectangle){
+        i->pos.x + (i->tamanho - i->hitbox) / 2.0f, // x: centraliza
+        i->pos.y + (i->tamanho - i->hitbox),        // y: base da hitbox alinhada com a base do sprite
+        i->hitbox,
+        i->hitbox
     };
 }
 
@@ -93,13 +174,21 @@ void moverJogador(Jogador *j, int **vetor_mapa, int linhas, int colunas){
     }
 }
 
-// FUNÇÃO: jogadorTocaInimigo
-// PARÂMETROS: j - jogador; i - inimigo (ambos somente leitura).
-// POR QUE: a main não precisa conhecer como a colisão é calculada.
-// PARA QUE SERVE: RETORNA true se a hitbox do jogador encosta no quadrado do inimigo.
-bool jogadorTocaInimigo(const Jogador *j, const Inimigo *i){
-    Rectangle recInimigo = { i->pos.x, i->pos.y, i->tamanho, i->tamanho };
-    return CheckCollisionRecs(obterHitbox(j), recInimigo);
+// FUNÇÃO: inimigoTocado
+// PARÂMETROS: j - jogador; i e qtd - os inimigos e quantos existem; fase - fase onde o jogador está.
+// POR QUE: com vários inimigos a main não deve testar um por um; e a colisão fica num lugar só.
+// PARA QUE SERVE: RETORNA o índice do primeiro inimigo vivo, da fase atual, cuja hitbox encosta na hitbox do jogador, ou -1 se nenhum encostou.
+// COMPLEXIDADE: O(n), n = quantidade de inimigos.
+int inimigoTocado(const Jogador *j, const Inimigo *i, int qtd, int fase){
+    Rectangle hitboxJogador = obterHitbox(j);
+
+    for (int k = 0; k < qtd; k++){
+        // Só conta inimigo vivo e que esteja na fase em que o jogador está.
+        if (!i[k].ativo || i[k].fase != fase) continue;
+
+        if (CheckCollisionRecs(hitboxJogador, obterHitboxInimigo(&i[k]))) return k;
+    }
+    return -1;
 }
 
 // FUNÇÃO: desenharJogador
@@ -129,12 +218,45 @@ void desenharJogador(const Jogador *j){
     DrawTexturePro(j->textura, fonte, destino, origem, 0.0f, WHITE);
 }
 
-// FUNÇÃO: desenharInimigo
-// PARÂMETROS: i - inimigo (somente leitura).
-// POR QUE: mantém a main só chamando funções, sem detalhes de desenho.
-// PARA QUE SERVE: desenha o inimigo como um quadrado vermelho (até ele ganhar um sprite).
-void desenharInimigo(const Inimigo *i){
-    Rectangle origem  = { 0, 0, (float)i->textura.width, (float)i->textura.height };
-    Rectangle destino = { i->pos.x, i->pos.y, i->tamanho, i->tamanho };
-    DrawTexturePro(i->textura, origem, destino, (Vector2){ 0, 0 }, 0.0f, WHITE);
+// FUNÇÃO: desenharSpriteInimigo
+// PARÂMETROS: i - inimigo (somente leitura); destino - retângulo da tela onde o sprite deve caber.
+// POR QUE: o mapa e a tela de combate desenham o inimigo em tamanhos diferentes, e sprites que ainda não existem precisam de um substituto.
+// PARA QUE SERVE: desenha a imagem do inimigo dentro de destino, sem deformar (mantém a proporção), centralizada na horizontal e colada na base. Se o inimigo ainda não tem sprite, desenha um quadrado colorido com o nome dele.
+void desenharSpriteInimigo(const Inimigo *i, Rectangle destino){
+    if (IsTextureValid(i->textura)){
+        // Escala em que a imagem inteira cabe em destino (a menor das duas razões).
+        float escalaX = destino.width / i->textura.width;
+        float escalaY = destino.height / i->textura.height;
+        float escala = (escalaX < escalaY) ? escalaX : escalaY;
+
+        float largura = i->textura.width * escala;
+        float altura = i->textura.height * escala;
+        Rectangle fonte = { 0, 0, (float)i->textura.width, (float)i->textura.height };
+        Rectangle dest = { destino.x + (destino.width - largura) / 2.0f, destino.y + destino.height - altura, largura, altura };
+        DrawTexturePro(i->textura, fonte, dest, (Vector2){ 0, 0 }, 0.0f, WHITE);
+        return;
+    }
+
+    // Sem sprite: quadrado com cor própria de cada fase (o chefe é vinho) e o nome escrito dentro.
+    float lado = (destino.width < destino.height) ? destino.width : destino.height;
+    Rectangle quadrado = { destino.x + (destino.width - lado) / 2.0f, destino.y + destino.height - lado, lado, lado };
+    DrawRectangleRec(quadrado, i->boss ? MAROON : ColorFromHSV(i->fase * 36.0f, 0.55f, 0.85f));
+    DrawRectangleLinesEx(quadrado, 3, BLACK);
+
+    // Letra do tamanho que couber na largura do quadrado.
+    int tamanhoTexto = (int)(lado / 8);
+    while (tamanhoTexto > 10 && medirTexto(i->nome, tamanhoTexto) > lado - 10) tamanhoTexto--;
+    desenharTexto(i->nome, (int)(quadrado.x + (lado - medirTexto(i->nome, tamanhoTexto)) / 2), (int)(quadrado.y + lado / 2 - tamanhoTexto / 2), tamanhoTexto, WHITE);
+}
+
+// FUNÇÃO: desenharInimigos
+// PARÂMETROS: i e qtd - os inimigos e quantos existem; fase - fase que está na tela.
+// POR QUE: tira da main o laço (e o filtro de fase/vivo) de desenho dos inimigos.
+// PARA QUE SERVE: desenha todos os inimigos vivos da fase. Deve ser chamada entre BeginMode2D e EndMode2D (usa coordenadas do mapa).
+// COMPLEXIDADE: O(n), n = quantidade de inimigos.
+void desenharInimigos(const Inimigo *i, int qtd, int fase){
+    for (int k = 0; k < qtd; k++){
+        if (!i[k].ativo || i[k].fase != fase) continue;
+        desenharSpriteInimigo(&i[k], (Rectangle){ i[k].pos.x, i[k].pos.y, i[k].tamanho, i[k].tamanho });
+    }
 }

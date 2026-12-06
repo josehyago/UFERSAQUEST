@@ -55,3 +55,15 @@ void desenharTextoCentralizado(const char *texto, int y, int tamanho, Color cor)
     int x = (GetScreenWidth() - medirTexto(texto, tamanho)) / 2;
     desenharTexto(texto, x, y, tamanho, cor);
 }
+
+// FUNÇÃO: carregarTexturaOpcional
+// PARÂMETROS: caminho - arquivo de imagem (ex: "../assets/images/porta.png").
+// POR QUE: sprites novos vão sendo adicionados aos poucos; um arquivo que ainda não existe não deve travar nem poluir o jogo com erros.
+// PARA QUE SERVE: RETORNA a textura carregada, ou uma textura inválida (id 0) se o arquivo não existir, avisando no console. Quem desenha usa IsTextureValid para decidir se usa a imagem ou uma cor provisória.
+Texture2D carregarTexturaOpcional(const char *caminho){
+    if (!FileExists(caminho)){
+        TraceLog(LOG_WARNING, "Sprite nao encontrado: %s (usando cor provisoria)", caminho);
+        return (Texture2D){ 0 };
+    }
+    return LoadTexture(caminho);
+}
