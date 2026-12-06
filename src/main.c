@@ -7,13 +7,13 @@
 #include "combate.h"
 #include "ui.h"
 #include "menu.h"
+#include "mundo.h"
 
 int main(){
 
     const int larguraTela = 1280;
     const int alturaTela = 720;
     
-
     InitWindow(larguraTela, alturaTela, "UFERSAQUEST");
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);
@@ -30,14 +30,17 @@ int main(){
     // Carrega a textura do jogador
     jogador.textura = LoadTexture("../assets/images/caloura.png");
 
-    Inimigo inimigo = {0};
-    // carrega a textura do inimigo
-    inimigo.textura = LoadTexture("../assets/images/bug_de_c.png");
+    // Cada inimigo tem a sua própria textura (índice = fase - 1). Sprite que ainda não existe fica inválido
+    // (id 0) e o inimigo é desenhado como um quadrado provisório com o nome dele.
+    Texture2D texInimigos[MAX_FASES];
+    for (int fase = 1; fase <= MAX_FASES; fase++) texInimigos[fase - 1] = carregarTexturaInimigo(fase);
 
-    
+    Inimigo inimigos[MAX_INIMIGOS] = {0};
+    int qtdInimigos = 0;
+    int inimigoEmCombate = -1;
+
     // Prepara o menu do inventário e carrega o texto do manual a partir do arquivo.
     EstadoMenuInventario menuInventario = { 0 };
-    carregarTextoManual(&menuInventario, "manual.txt");
     
     // Vetor com os itens que estão no chão (começa zerado, sem lixo de memória).
     ItemNoChao itensChao[MAX_ITENS_CHAO] = {0};
@@ -46,83 +49,72 @@ int main(){
     // Carrega a fonte com acentos.
     carregarFonteUI("../assets/fonts/open-sans.bold.ttf");
     
-    // Carrega a imagem com todas as texturas do cenário (Tileset)
-    Texture2D tilesetMapa = LoadTexture("../assets/images/ground_05.png"); // imagem da grama
-    Texture2D texParede = LoadTexture("../assets/images/parede.png");
+    // Carrega a imagem de cada tipo de bloco do cenário (o que não existir vira cor provisória).
+    TexturasMapa texturasMapa;
+    carregarTexturasMapa(&texturasMapa);
     
     // Prepara o combate (banco de perguntas, temporizador, mensagem). Falhar aqui encerra o jogo.
+    // Todos os caminhos de saída seguem até a limpeza no fim da main, que descarrega tudo uma única vez.
     EstadoCombate combate;
+    int codigoSaida = 0;
+    bool sair = false;
     if (!inicializarCombate(&combate)){
-        liberarMapa(mapa, linhas);
-        UnloadTexture(jogador.textura);
-        UnloadTexture(inimigo.textura);
-        UnloadTexture(tilesetMapa);
-        UnloadTexture(texParede);
-        descarregarFonteUI();
-        CloseWindow();
-        return 1;
+        printf("Nao foi possivel carregar as perguntas.\n");
+        codigoSaida = 1;
+        sair = true;
     }
 
     // Controle dos menus
     EstadoJogo estadoAtual = ESTADO_MENU; // O jogo agora COMEÇA no menu inicial
     int opcaoMenu = 0;
     int opcaoPausa = 0;
-    bool sair = false;
 
     while (!sair && !WindowShouldClose()){
 
         switch (estadoAtual){
 
-            case ESTADO_MENU:
+            case ESTADO_MENU: {
                 // Menu inicial: Novo Jogo / Sair do Jogo
                 AcaoMenu acao = atualizarMenuInicial(&opcaoMenu);
                 if (acao == ACAO_NOVO_JOGO){
                     // Mapa: libera o antigo (se existir) e carrega o da fase 1
                     if (mapa != NULL) liberarMapa(mapa, linhas);
+                    inimigoEmCombate = -1;
                     faseAtual = 1;
-                    mapa = inicializarMapa("./mapa1.txt", &linhas, &colunas);
 
-                     if (mapa == NULL){
+                    PosTile spawnInicial;
+                    if (!criarMundo(inimigos, &qtdInimigos, texInimigos, itensChao, &qtdItensChao, &spawnInicial)){
                         printf("Nao foi possivel carregar o mapa inicial.\n");
-                        UnloadTexture(jogador.textura);
-                        UnloadTexture(inimigo.textura);
-                        UnloadTexture(tilesetMapa);
-                        UnloadTexture(texParede);
-                        CloseWindow();
-                        return 1;
+                        codigoSaida = 1;
+                        sair = true;
+                        break;
                     }
 
-                    // Inicializar Entidades
-                    inicializarJogador(&jogador, (Vector2){ 1 * MAPA_TILE_SIZE, 1 * MAPA_TILE_SIZE });
+                    MarcasMapa marcasFase1;
+                    mapa = carregarFase(1, &linhas, &colunas, &marcasFase1);
+                    if (mapa == NULL){
+                        printf("Nao foi possivel carregar o mapa inicial.\n");
+                        codigoSaida = 1;
+                        sair = true;
+                        break;
+                    }
 
-                    // Colocando o inimigo no meio do mapa (Coluna 10, Linha 10)
-                    inicializarInimigo(&inimigo, (Vector2){ 10 * MAPA_TILE_SIZE, 10 * MAPA_TILE_SIZE }, "Bug de C");
+                    atualizarPortasDaFase(mapa, linhas, colunas, inimigos, qtdInimigos, faseAtual);
+
+                    // Inicializar Entidades (a jogadora nasce no tile marcado como spawn do mapa 1)
+                    inicializarJogador(&jogador, (Vector2){ 0, 0 });
+                    colocarJogadorNoTile(&jogador, spawnInicial.lin, spawnInicial.col);
                     
                     liberarCombate(&combate); // Limpa o banco de perguntas do combate anterior (se houver)
                     if (!inicializarCombate(&combate)){
-                        liberarMapa(mapa, linhas);
-                        UnloadTexture(jogador.textura);
-                        UnloadTexture(inimigo.textura);
-                        UnloadTexture(tilesetMapa);
-                        UnloadTexture(texParede);
-                        descarregarFonteUI();
-                        CloseWindow();
-                        return 1;
+                        printf("Nao foi possivel carregar as perguntas.\n");
+                        codigoSaida = 1;
+                        sair = true;
+                        break;
                     }
  
-                    // Menu do inventário (mantém o textoManual)
+                    // Menu do inventário
                     menuInventario.itemSelecionado = 0;
-                    menuInventario.menuOpcoesAberto = false;
-                    menuInventario.opcaoSelecionada = 0;
-                    menuInventario.lendoManual = false;
-                    menuInventario.examinandoItemGeral = false;
- 
-                    // Itens no chão: volta tudo para o estado original
-                    qtdItensChao = 0;
-
-                    // Coloca o Manual no mapa 1 e a Coxinha no mapa 2.
-                    soltarItemNoChao(itensChao, &qtdItensChao, criarItem("Manual de C", ITEM_MANUAL, 0, "Um manual com as respostas das provas."), (Vector2){ 15 * MAPA_TILE_SIZE, 15 * MAPA_TILE_SIZE }, 1);
-                    soltarItemNoChao(itensChao, &qtdItensChao, criarItem("Coxinha", ITEM_CURA, 40, "Uma coxinha do RU fresquinha.\nRecupera parte da vida perdida."), (Vector2){ 15 * MAPA_TILE_SIZE, 10 * MAPA_TILE_SIZE }, 2);
  
                     atualizarCamera(&camera, jogador.pos, jogador.tamanho, larguraTela, alturaTela, linhas, colunas);
 
@@ -131,38 +123,45 @@ int main(){
                     sair = true;
                 }
                 break;
+            }
 
-            case ESTADO_EXPLORACAO:
+            case ESTADO_EXPLORACAO: {
                 // Anda pelo mapa (teclado + colisão + animação).
                 moverJogador(&jogador, mapa, linhas, colunas);
 
                 // TAB abre o inventário.
                 if (IsKeyPressed(KEY_TAB)) estadoAtual = ESTADO_INVENTARIO;
 
-                // ENTER pega o item do chão e/ou destrava a porta, se o jogador tiver a chave.
-                if (IsKeyPressed(KEY_ENTER)){
-                    interagirComAmbiente(&jogador, itensChao, qtdItensChao, faseAtual, mapa, linhas, colunas);
-                }
+                
+                if (IsKeyPressed(KEY_ENTER)) pegarItemDoChao(&jogador, itensChao, qtdItensChao, faseAtual);
 
                 // Se o jogador pisou numa porta, troca de fase e recebe o novo mapa.
+                // O mapa novo chega com as portas trancadas: se o inimigo daquela fase já morreu, elas são abertas.
+                int faseAnterior = faseAtual;
                 mapa = checarTransicaoDeFase(mapa, &linhas, &colunas, &jogador, &faseAtual);
+                if (faseAtual != faseAnterior){
+                    atualizarPortasDaFase(mapa, linhas, colunas, inimigos, qtdInimigos, faseAtual);
+                }
 
                 // A câmera segue o jogador, sem sair das bordas do mapa.
                 atualizarCamera(&camera, jogador.pos, jogador.tamanho, larguraTela, alturaTela, linhas, colunas);
 
-                // Se o jogador tocou no inimigo (vivo, na fase 1), começa o combate.
-                if (inimigo.ativo && faseAtual == 1 && jogadorTocaInimigo(&jogador, &inimigo)){
+                // Se o jogador tocou em algum inimigo vivo da fase atual, começa o combate contra ele.
+                int tocado = inimigoTocado(&jogador, inimigos, qtdInimigos, faseAtual);
+                if (tocado != -1){
+                    inimigoEmCombate = tocado;
+                    iniciarCombate(&combate); // batalha nova: cronômetro cheio, sem mensagem e sem alternativas escondidas
                     estadoAtual = ESTADO_COMBATE;
                 }
 
                 // ESC no mapa abre a pausa
                 if (IsKeyPressed(KEY_ESCAPE)){
-                estadoAtual = ESTADO_PAUSA;
-                opcaoPausa = 0; // Sempre abre com "Retomar" selecionado
+                    estadoAtual = ESTADO_PAUSA;
+                    opcaoPausa = 0; // Sempre abre com "Retomar" selecionado
                 }
                 break;
-
-            case ESTADO_PAUSA:
+            }
+            case ESTADO_PAUSA: {
                 // Menu de pausa: Retomar / Voltar ao Menu Inicial
                 AcaoMenu acaoPausa = atualizarMenuPausa(&opcaoPausa);
                 if (acaoPausa == ACAO_RETOMAR){
@@ -172,36 +171,44 @@ int main(){
                     opcaoMenu = 0; // Sempre abre com "Novo Jogo" selecionado
                 }
                 break;
+            }
 
-            case ESTADO_INVENTARIO:
+            case ESTADO_INVENTARIO: {
                 // Navegação do menu (setas, ENTER, ESC, TAB).
-                atualizarMenuInventario(&jogador, &menuInventario, itensChao, &qtdItensChao, faseAtual, &estadoAtual);
+                atualizarMenuInventario(&jogador, &menuInventario, &estadoAtual);
                 break;
+            }
 
             case ESTADO_COMBATE: {
-                // Roda um quadro do combate e reage ao resultado.
-                ResultadoCombate resultado = atualizarCombate(&combate, &jogador, &inimigo);
+                // Roda um quadro do combate (contra o inimigo que a jogadora tocou) e reage ao resultado.
+                Inimigo *inimigo = &inimigos[inimigoEmCombate];
+                ResultadoCombate resultado = atualizarCombate(&combate, &jogador, inimigo);
 
                 if (resultado == COMBATE_DERROTA){
                     estadoAtual = ESTADO_GAMEOVER;
                 } else if (resultado == COMBATE_VITORIA){
                     // Inimigo derrotado: some do mapa, o jogo volta a explorar e a chave cai onde ele estava.
-                    inimigo.ativo = false;
-                    estadoAtual = ESTADO_EXPLORACAO;
-                    soltarItemNoChao(itensChao, &qtdItensChao,
-                                     criarItem("Chave Dourada", ITEM_CHAVE, 0, "Uma chave dourada.\nParece se encaixar na porta final."),
-                                     inimigo.pos, faseAtual);
+                    inimigo->ativo = false;
+                    inimigoEmCombate = -1;
+
+                    if (inimigo->boss){
+                        estadoAtual = ESTADO_VITORIA;
+                    } else {
+                        atualizarPortasDaFase(mapa, linhas, colunas, inimigos, qtdInimigos, faseAtual);
+                        estadoAtual = ESTADO_EXPLORACAO;
+                    }
                 }
                 break;
             }
 
-            case ESTADO_GAMEOVER:
+            case ESTADO_GAMEOVER: {
                  // ESC no game over volta ao menu inicial
                 if (IsKeyPressed(KEY_ESCAPE)){
                     estadoAtual = ESTADO_MENU;
                     opcaoMenu = 0;
                 }
                 break;
+            }
         }
 
         BeginDrawing();
@@ -209,32 +216,44 @@ int main(){
 
         switch (estadoAtual){
 
-            case ESTADO_MENU:
+            case ESTADO_MENU: {
                 desenharMenuInicial(opcaoMenu, larguraTela, alturaTela);
                 break;
+            }
 
             case ESTADO_EXPLORACAO:
-            case ESTADO_PAUSA:
+            case ESTADO_PAUSA: {
                 // Desenha o mapa, o jogador, os itens no chão e o inimigo (se estiver vivo e na fase 1). Tudo é movido pela câmera.
                 // A câmera é atualizada antes de desenhar, então o jogador sempre fica no centro da tela (exceto nas bordas do mapa).
                 // Tudo entre BeginMode2D e EndMode2D usa coordenadas do mapa e é movido pela câmera.
                 BeginMode2D(camera);
-                    desenharMapa(mapa,  linhas, colunas, tilesetMapa, texParede); // adicionado recentemente
+                    desenharMapa(mapa, linhas, colunas, &texturasMapa);
                     desenharItensNoChao(itensChao, qtdItensChao, faseAtual);
                     desenharJogador(&jogador);
-                    if (inimigo.ativo && faseAtual == 1) desenharInimigo(&inimigo);
+                    desenharInimigos(inimigos, qtdInimigos, faseAtual);
                 EndMode2D();
                 if (estadoAtual == ESTADO_PAUSA) desenharMenuPausa(opcaoPausa, larguraTela, alturaTela);
                 break;
+            }
 
-            case ESTADO_COMBATE:
-                desenharCombate(&combate, &jogador, &inimigo);
+            case ESTADO_COMBATE: {
+                desenharCombate(&combate, &jogador, &inimigos[inimigoEmCombate]);
                 break;
+            }
 
-            case ESTADO_GAMEOVER:
+            case ESTADO_GAMEOVER: {
                 desenharTextoCentralizado("GAME OVER!", 250, 40, RED);
                 desenharTextoCentralizado("Você foi reprovado...", 300, 20, DARKGRAY);
+                desenharTextoCentralizado("Pressione ESC para voltar ao menu.", 350, 20, DARKGRAY);
                 break;
+            }
+
+            case ESTADO_VITORIA: {
+                desenharTextoCentralizado("VOCÊ VENCEU!", 250, 40, DARKGREEN);
+                desenharTextoCentralizado("Você derrotou o Kernel Panic e escapou da dimensão sombria.", 300, 20, DARKGRAY);
+                desenharTextoCentralizado("Pressione ESC para voltar ao menu.", 350, 20, DARKGRAY);
+                break;
+            }
 
             case ESTADO_INVENTARIO:
                 desenharMenuInventario(&jogador, &menuInventario, larguraTela, alturaTela);
@@ -244,15 +263,14 @@ int main(){
         EndDrawing();
     }
 
-    if (mapa != NULL){
-        liberarMapa(mapa, linhas);
-    }
+    if (mapa != NULL) liberarMapa(mapa, linhas);
     liberarCombate(&combate);
     UnloadTexture(jogador.textura);
-    UnloadTexture(inimigo.textura);
-    UnloadTexture(tilesetMapa); // adicionado recentemente
-    UnloadTexture(texParede);   // adicionado recentemente
+    for (int f = 0; f < MAX_FASES; f++){
+        if (IsTextureValid(texInimigos[f])) UnloadTexture(texInimigos[f]);
+    }
+    descarregarTexturasMapa(&texturasMapa);
     descarregarFonteUI();
     CloseWindow();
-    return 0;
+    return codigoSaida;
 }
