@@ -35,7 +35,7 @@ typedef struct{
 
 static const DadosInimigo CATALOGO[MAX_FASES] = {
     { "Bug de C",         PASTA_SPRITES "bug_de_c.png",         60,  false },
-    { "Ponteiro Nulo",    PASTA_SPRITES "ponteiro_nulo.png",    60,  false },
+    { "naodef",           PASTA_SPRITES "naodef.png",           60,  false },
     { "naodef",           PASTA_SPRITES "naodef.png",           80,  false },
     { "Loop Infinito",    PASTA_SPRITES "loop_infinito.png",    80,  false },
     { "naodef",           PASTA_SPRITES "naodef.png",           100, false },

@@ -165,7 +165,7 @@ bool resolverTurno(Jogador *j, Inimigo *i, EstadoCombate *c, int escolha){
         if (i->hp < 0) i->hp = 0;
         j->score += 10;
 
-        snprintf(c->mensagem, sizeof(c->mensagem), "%s", "RESPOSTA CORRETA! Dano no Bug de C!");
+        snprintf(c->mensagem, sizeof(c->mensagem), "%s", "RESPOSTA CORRETA! Dano no Inimigo!");
         c->corMensagem = GREEN;
         c->mudarPergunta = true; // depois da mensagem, avança para a próxima pergunta
     } else {
@@ -272,7 +272,7 @@ static void desenharInterfaceCombate(const EstadoCombate *c, const Pergunta *p, 
     snprintf(txtTempo, sizeof(txtTempo), "Tempo: %.1f s", c->tempoRestante > 0 ? c->tempoRestante : 0.0f);
     desenharTexto(txtTempo, L / 2 - 50, 40, 20, c->tempoRestante <= 3.0f ? RED : YELLOW);
 
-    const char *txtInimigo = TextFormat("Bug de C: %s | HP: %d", i->nome, i->hp);
+    const char *txtInimigo = TextFormat("Inimigo: %s | HP: %d", i->nome, i->hp);
     desenharTexto(txtInimigo, L - margem - medirTexto(txtInimigo, 20), 40, 20, RED);
 
     // Caixa de fundo da pergunta, encostada na parte de baixo da tela.
