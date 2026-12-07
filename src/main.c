@@ -8,8 +8,12 @@
 #include "ui.h"
 #include "menu.h"
 #include "mundo.h"
+#include "som.h"
 
 int main(){
+    
+    Som som; 
+    carregarSom(&som, "../assets/sounds/Musicadefundo.mp3");
 
     const int larguraTela = 1280;
     const int alturaTela = 720;
@@ -22,6 +26,8 @@ int main(){
     int linhas = 0, colunas = 0;
     int faseAtual = 1;
     int **mapa = NULL;
+
+   
 
     // Inicializa a câmera usando o tamanho da janela
     Camera2D camera = criarCamera(larguraTela, alturaTela);
@@ -71,6 +77,8 @@ int main(){
 
     while (!sair && !WindowShouldClose()){
 
+        atualizarSom(&som);  
+        
         switch (estadoAtual){
 
             case ESTADO_MENU: {
@@ -223,6 +231,10 @@ int main(){
 
             case ESTADO_EXPLORACAO:
             case ESTADO_PAUSA: {
+                 moverJogador(&jogador, mapa, linhas, colunas);
+
+                // NOVO: inimigos da fase atual perseguem a jogadora se a enxergarem
+                atualizarInimigos(inimigos, qtdInimigos, faseAtual, &jogador, mapa, linhas, colunas);
                 // Desenha o mapa, o jogador, os itens no chão e o inimigo (se estiver vivo e na fase 1). Tudo é movido pela câmera.
                 // A câmera é atualizada antes de desenhar, então o jogador sempre fica no centro da tela (exceto nas bordas do mapa).
                 // Tudo entre BeginMode2D e EndMode2D usa coordenadas do mapa e é movido pela câmera.
@@ -232,6 +244,7 @@ int main(){
                     desenharJogador(&jogador);
                     desenharInimigos(inimigos, qtdInimigos, faseAtual);
                 EndMode2D();
+                    desenharBarraStamina(&jogador);   // NOVO: HUD fixo na tela
                 if (estadoAtual == ESTADO_PAUSA) desenharMenuPausa(opcaoPausa, larguraTela, alturaTela);
                 break;
             }
@@ -272,5 +285,6 @@ int main(){
     descarregarTexturasMapa(&texturasMapa);
     descarregarFonteUI();
     CloseWindow();
+    descarregarSom(&som); 
     return codigoSaida;
 }

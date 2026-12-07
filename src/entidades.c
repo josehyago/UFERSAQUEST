@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include "entidades.h"
 #include "ui.h"
-
+#include <math.h>
 // FUNÇÃO: inicializarJogador
 // PARÂMETROS: j - ponteiro para o jogador a preencher; posInicial - posição (pixels) onde ele nasce.
 // POR QUE: toda struct precisa de valores iniciais; sem isso ficaria com "lixo" de memória.
@@ -20,6 +20,9 @@ void inicializarJogador(Jogador *j, Vector2 posInicial){
     j->tempoAnimacao = 0.0f;
     j->linhaAnimacao = 0;
     j->espelharSprite = false;
+    j->stamina = STAMINA_MAXIMA;
+    j->exausta = false;
+    j->correndo = false;
 }
 
 // Dados fixos de cada inimigo. O inimigo da fase N é a posição N-1 desta tabela.
@@ -75,6 +78,9 @@ static void inicializarInimigo(Inimigo *i, const DadosInimigo *dados, int fase, 
     i->fase = fase;        // fase em que ele aparece
     i->ativo = true;       // começa vivo
     i->textura = textura;  // imagem própria
+    i->velocidade = INIMIGO_VELOCIDADE;
+    i->raioVisao = INIMIGO_RAIO_VISAO;
+    i->perseguindo = false;
 }
 
 // FUNÇÃO: adicionarInimigoDaFase
@@ -131,7 +137,7 @@ Rectangle obterHitboxInimigo(const Inimigo *i){
 // PARÂMETROS: j - jogador a mover; vetor_mapa, linhas, colunas - o mapa, para testar colisão.
 // POR QUE: o movimento precisa respeitar paredes e manter a mesma velocidade em qualquer direção.
 // PARA QUE SERVE: lê o teclado (WASD/setas), move o jogador testando colisão em cada eixo separado (assim ele "desliza" na parede) e atualiza a animação do sprite.
-void moverJogador(Jogador *j, int **vetor_mapa, int linhas, int colunas){
+ void moverJogador(Jogador *j, int **vetor_mapa, int linhas, int colunas){
     // Lê a direção desejada: dx/dy ficam em -1, 0 ou +1.
     float dx = 0, dy = 0;
     if (IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D)) dx += 1;
@@ -140,40 +146,113 @@ void moverJogador(Jogador *j, int **vetor_mapa, int linhas, int colunas){
     if (IsKeyDown(KEY_UP)    || IsKeyDown(KEY_W)) dy -= 1;
 
     bool movendo = (dx != 0 || dy != 0);
+    float dt = GetFrameTime();
 
-    // Na diagonal, multiplica por ~0.7071 (1/raiz de 2) para não andar mais rápido que na reta.
+    // NOVO: decide se está correndo (SHIFT + movendo + com stamina e não exausta)
+    bool querCorrer = (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) && movendo;
+    j->correndo = querCorrer && !j->exausta && j->stamina > 0.0f;
+
+    // NOVO: gasta stamina correndo; recupera quando não está correndo
+    if (j->correndo){
+        j->stamina -= STAMINA_GASTO_POR_SEG * dt;
+        if (j->stamina <= 0.0f){
+            j->stamina = 0.0f;
+            j->exausta = true;   // acabou o fôlego
+            j->correndo = false;
+        }
+    } else {
+        j->stamina += STAMINA_RECUP_POR_SEG * dt;
+        if (j->stamina > STAMINA_MAXIMA) j->stamina = STAMINA_MAXIMA;
+        if (j->exausta && j->stamina >= STAMINA_MIN_PARA_CORRER) j->exausta = false;
+    }
+
+    // NOVO: velocidade final do frame (normal ou correndo)
+    float velocidadeAtual = j->velocidade * (j->correndo ? MULT_CORRIDA : 1.0f);
+
     if (dx != 0 && dy != 0){ dx *= 0.7071f; dy *= 0.7071f; }
 
-    // Eixo X: move e, se a hitbox bater em algo, volta para a posição anterior.
     float xAnterior = j->pos.x;
-    j->pos.x += dx * j->velocidade;
+    j->pos.x += dx * velocidadeAtual;   // NOVO: usa velocidadeAtual
     if (checarColisaoComMapa(vetor_mapa, linhas, colunas, obterHitbox(j))) j->pos.x = xAnterior;
 
-    // Eixo Y: mesma lógica (já usando o X validado).
     float yAnterior = j->pos.y;
-    j->pos.y += dy * j->velocidade;
+    j->pos.y += dy * velocidadeAtual;   // NOVO: usa velocidadeAtual
     if (checarColisaoComMapa(vetor_mapa, linhas, colunas, obterHitbox(j))) j->pos.y = yAnterior;
 
-    // Escolhe a linha da spritesheet: 2 = lados, 0 = frente, 1 = costas.
-    // O sprite lateral original olha para a esquerda, então ao ir para a direita ele é espelhado.
     if (dx != 0){ j->linhaAnimacao = 2; j->espelharSprite = (dx > 0); }
     if (dy > 0) j->linhaAnimacao = 0;
     if (dy < 0) j->linhaAnimacao = 1;
 
     if (movendo){
-        // Acumula o tempo e troca de quadro a cada 0,15 s (ciclo de 4 quadros).
-        j->tempoAnimacao += GetFrameTime();
-        if (j->tempoAnimacao >= 0.15f){
+        // NOVO: animação mais rápida quando corre
+        float tempoPorQuadro = j->correndo ? 0.09f : 0.15f;
+        j->tempoAnimacao += dt;
+        if (j->tempoAnimacao >= tempoPorQuadro){
             j->tempoAnimacao = 0.0f;
             j->frameAtual = (j->frameAtual + 1) % 4;
         }
     } else {
-        // Parado: volta para o quadro em pé.
         j->frameAtual = 0;
         j->tempoAnimacao = 0.0f;
     }
 }
+// FUNÇÃO: temLinhaDeVisao (uso interno deste arquivo)
+// PARÂMETROS: mapa, linhas, colunas - o mapa; de e para - pontos (pixels) entre os quais se quer saber se há parede.
+// POR QUE: o inimigo não pode "enxergar" a jogadora através de uma parede.
+// PARA QUE SERVE: caminha em linha reta de "de" até "para", de 20 em 20 pixels, testando um quadradinho em cada ponto. RETORNA false se algum ponto bater em parede.
+static bool temLinhaDeVisao(int **mapa, int linhas, int colunas, Vector2 de, Vector2 para){
+    float dx = para.x - de.x, dy = para.y - de.y;
+    float dist = sqrtf(dx * dx + dy * dy);
+    int passos = (int)(dist / 20.0f);
 
+    for (int s = 1; s <= passos; s++){
+        float t = (float)s / (float)passos;
+        Rectangle sonda = { de.x + dx * t - 2.0f, de.y + dy * t - 2.0f, 4.0f, 4.0f };
+        if (checarColisaoComMapa(mapa, linhas, colunas, sonda)) return false;
+    }
+    return true;
+}
+
+// FUNÇÃO: atualizarInimigos
+// PARÂMETROS: vetor e qtd - os inimigos e quantos existem; fase - fase atual; j - jogadora (somente leitura); mapa, linhas, colunas - para colisão e visão.
+// POR QUE: os inimigos precisam reagir à jogadora, e essa lógica fica num lugar só (a main não testa um por um).
+// PARA QUE SERVE: para cada inimigo vivo da fase, verifica se a jogadora está dentro do raio de visão e sem parede no meio. Se sim, anda na direção dela (eixo X e Y separados, para deslizar nas paredes). Se não, fica parado.
+// COMPLEXIDADE: O(n * d), n = inimigos e d = distância em passos de 20px (constante pequena).
+void atualizarInimigos(Inimigo *vetor, int qtd, int fase, const Jogador *j, int **mapa, int linhas, int colunas){
+    Rectangle hbJogador = obterHitbox(j);
+    Vector2 centroJogador = { hbJogador.x + hbJogador.width / 2.0f, hbJogador.y + hbJogador.height / 2.0f };
+
+    for (int k = 0; k < qtd; k++){
+        Inimigo *in = &vetor[k];
+        in->perseguindo = false;
+        if (!in->ativo || in->fase != fase) continue;
+
+        Rectangle hb = obterHitboxInimigo(in);
+        Vector2 centro = { hb.x + hb.width / 2.0f, hb.y + hb.height / 2.0f };
+
+        float dx = centroJogador.x - centro.x;
+        float dy = centroJogador.y - centro.y;
+        float dist = sqrtf(dx * dx + dy * dy);
+
+        // Perdeu de vista: longe demais ou com parede no meio -> para.
+        if (dist > in->raioVisao || dist < 1.0f) continue;
+        if (!temLinhaDeVisao(mapa, linhas, colunas, centro, centroJogador)) continue;
+
+        in->perseguindo = true;
+
+        // Direção normalizada (tamanho 1) vezes a velocidade.
+        float vx = dx / dist * in->velocidade;
+        float vy = dy / dist * in->velocidade;
+
+        float xAnterior = in->pos.x;
+        in->pos.x += vx;
+        if (checarColisaoComMapa(mapa, linhas, colunas, obterHitboxInimigo(in))) in->pos.x = xAnterior;
+
+        float yAnterior = in->pos.y;
+        in->pos.y += vy;
+        if (checarColisaoComMapa(mapa, linhas, colunas, obterHitboxInimigo(in))) in->pos.y = yAnterior;
+    }
+}
 // FUNÇÃO: inimigoTocado
 // PARÂMETROS: j - jogador; i e qtd - os inimigos e quantos existem; fase - fase onde o jogador está.
 // POR QUE: com vários inimigos a main não deve testar um por um; e a colisão fica num lugar só.
@@ -259,4 +338,24 @@ void desenharInimigos(const Inimigo *i, int qtd, int fase){
         if (!i[k].ativo || i[k].fase != fase) continue;
         desenharSpriteInimigo(&i[k], (Rectangle){ i[k].pos.x, i[k].pos.y, i[k].tamanho, i[k].tamanho });
     }
+}
+
+// FUNÇÃO: desenharBarraStamina
+// PARÂMETROS: j - jogador (somente leitura).
+// POR QUE: a jogadora precisa saber quanto fôlego ainda tem para correr.
+// PARA QUE SERVE: desenha a barra de stamina no canto inferior esquerdo da tela (HUD, fora do BeginMode2D). Fica laranja quando exausta.
+void desenharBarraStamina(const Jogador *j){
+    const float largura = 200.0f, altura = 18.0f;
+    Rectangle fundo = { 20.0f, GetScreenHeight() - altura - 20.0f, largura, altura };
+
+    float proporcao = j->stamina / STAMINA_MAXIMA;
+    if (proporcao < 0.0f) proporcao = 0.0f;
+    if (proporcao > 1.0f) proporcao = 1.0f;
+
+    Color cor = j->exausta ? ORANGE : SKYBLUE;
+
+    DrawRectangleRec(fundo, Fade(BLACK, 0.6f));
+    DrawRectangleRec((Rectangle){ fundo.x, fundo.y, largura * proporcao, altura }, cor);
+    DrawRectangleLinesEx(fundo, 2, WHITE);
+    desenharTexto("STAMINA", (int)fundo.x, (int)fundo.y - 22, 18, WHITE);
 }

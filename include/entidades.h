@@ -7,6 +7,14 @@
 #include "tipos.h"
 
 #define HP_MAXIMO 100 // vida máxima (e inicial) do jogador
+#define STAMINA_MAXIMA 100.0f        // stamina cheia
+#define STAMINA_GASTO_POR_SEG 30.0f  // quanto gasta por segundo correndo
+#define STAMINA_RECUP_POR_SEG 20.0f  // quanto recupera por segundo sem correr
+#define STAMINA_MIN_PARA_CORRER 25.0f // depois de exausta, precisa recuperar isso para correr de novo
+#define MULT_CORRIDA 1.7f            // multiplicador de velocidade ao correr
+
+#define INIMIGO_VELOCIDADE 2.5f   // pixels por frame (menor que a da jogadora, 4.0, para ela poder fugir)
+#define INIMIGO_RAIO_VISAO 350.0f // distância máxima em que ele enxerga a jogadora
 
 // Cria as características do jogador
 struct Jogador{
@@ -26,6 +34,9 @@ struct Jogador{
     float tempoAnimacao;  // Controla a velocidade da animação
     int linhaAnimacao;    // 0 = Frente, 1 = Costas, 2 = Lados
     bool espelharSprite; // Controla o espelhamento horizontal
+    float stamina;   // 0 a STAMINA_MAXIMA: gasta ao correr, recupera ao parar de correr
+    bool exausta;    // true quando a stamina zerou: só corre de novo após recuperar um pouco
+    bool correndo;   // true no frame em que a jogadora está correndo
 };
 
 #define MAX_INIMIGOS 10 // 9 inimigos + 1 boss  
@@ -42,6 +53,9 @@ typedef struct{
     int fase; // em qual fase ele está (só aparece e só luta nessa fase)
     bool ativo; // flag booleana: true se o inimigo estiver vivo, false se for derrotado
     Texture2D textura; // adicionado recentemente
+    float velocidade;   // pixels por frame ao perseguir
+    float raioVisao;    // distância máxima de visão
+    bool perseguindo;   // true no frame em que está vendo e seguindo a jogadora
 } Inimigo;
 
 // Funções de entidades
@@ -56,5 +70,7 @@ int inimigoTocado(const Jogador *j, const Inimigo *i, int qtd, int fase);
 void desenharJogador(const Jogador *j);
 void desenharSpriteInimigo(const Inimigo *i, Rectangle destino);
 void desenharInimigos(const Inimigo *i, int qtd, int fase);
+void desenharBarraStamina(const Jogador *j);
+void atualizarInimigos(Inimigo *vetor, int qtd, int fase, const Jogador *j, int **mapa, int linhas, int colunas);
 
 #endif
