@@ -39,16 +39,16 @@ typedef struct{
 #define PASTA_SPRITES "../assets/images/"
 
 static const DadosInimigo CATALOGO[MAX_FASES] = {
-    { "Bug de C",         PASTA_SPRITES "bug_de_c.png",         60,  false },
-    { "naodef",           PASTA_SPRITES "naodef.png",           60,  false },
-    { "naodef",           PASTA_SPRITES "naodef.png",           80,  false },
-    { "Loop Infinito",    PASTA_SPRITES "loop_infinito.png",    80,  false },
-    { "naodef",           PASTA_SPRITES "naodef.png",           100, false },
-    { "Segfault Sombrio", PASTA_SPRITES "segfault_sombrio.png", 100, false },
-    { "naodef",           PASTA_SPRITES "naodef.png",           120, false },
-    { "naodef",           PASTA_SPRITES "naodef.png",           120, false },
-    { "naodef",           PASTA_SPRITES "naodef.png",           140, false },
-    { "naodef",           PASTA_SPRITES "naodef.png",           180, true  }
+    { "Bug de C",           PASTA_SPRITES "bug_de_c.png",           60,  false },
+    { "naodef",             PASTA_SPRITES "naodef.png",             60,  false },
+    { "Lista Encadeada",    PASTA_SPRITES "lista_encadeada.png",    80,  false },
+    { "Loop Infinito",      PASTA_SPRITES "loop_infinito.png",      80,  false },
+    { "Arquivo Corrompido", PASTA_SPRITES "arquivo_corrompido.png", 100, false },
+    { "Segfault Sombrio",   PASTA_SPRITES "segfault_sombrio.png",   100, false },
+    { "naodef",             PASTA_SPRITES "naodef.png",             120, false },
+    { "naodef",             PASTA_SPRITES "naodef.png",             120, false },
+    { "Pilha Estourada",    PASTA_SPRITES "pilha_estourada.png",    140, false },
+    { "naodef",             PASTA_SPRITES "naodef.png",             180, true  }
 };
 
 // FUNÇÃO: carregarTexturaInimigo
