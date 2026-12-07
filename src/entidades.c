@@ -3,6 +3,8 @@
 #include "entidades.h"
 #include "ui.h"
 #include <math.h>
+#include <stdlib.h>
+
 // FUNÇÃO: inicializarJogador
 // PARÂMETROS: j - ponteiro para o jogador a preencher; posInicial - posição (pixels) onde ele nasce.
 // POR QUE: toda struct precisa de valores iniciais; sem isso ficaria com "lixo" de memória.
@@ -14,7 +16,7 @@ void inicializarJogador(Jogador *j, Vector2 posInicial){
     j->pos = posInicial;      // posição inicial passada como parâmetro
     j->tamanho = 80.0f;       // sprite desenhado com 80x80 pixels
     j->hitbox = 56.0f;        // área de colisão menor que o sprite, para caber em portas e corredores
-    j->velocidade = 4.0f;     // pixels por frame
+    j->velocidade = 5.5f;     // pixels por frame (caminhando; correndo multiplica por MULT_CORRIDA)
     j->qtdItens = 0;          // mochila começa vazia
     j->frameAtual = 0;
     j->tempoAnimacao = 0.0f;
@@ -66,7 +68,7 @@ static void inicializarInimigo(Inimigo *i, const DadosInimigo *dados, int fase, 
     snprintf(i->nome, sizeof(i->nome), "%s", dados->nome); // copia o nome com limite de tamanho
     i->hp = dados->hp;
     i->boss = dados->boss;
-    i->tamanho = 140.0f;   // lado do sprite do inimigo
+    i->tamanho = 160.0f;   // largura da área do sprite do inimigo (o quadro do sprite sheet cabe dentro dela, sem deformar)
     i->hitbox = 80.0f;     // colisão menor que o sprite e que 1 tile (100px), para caber em corredores
 
     // Centro do tile onde ele nasce; a hitbox (colada na base do sprite) fica centralizada nele.
@@ -81,6 +83,13 @@ static void inicializarInimigo(Inimigo *i, const DadosInimigo *dados, int fase, 
     i->velocidade = INIMIGO_VELOCIDADE;
     i->raioVisao = INIMIGO_RAIO_VISAO;
     i->perseguindo = false;
+    i->voltando = false;
+
+    // Animação: cada inimigo começa num quadro diferente, para vários juntos não ficarem sincronizados.
+    i->frameAtual = GetRandomValue(0, INIMIGO_COLUNAS - 1);
+    i->tempoAnimacao = 0.0f;
+    i->linhaAnimacao = 0;      // começa de frente
+    i->espelharSprite = false;
 }
 
 // FUNÇÃO: adicionarInimigoDaFase
@@ -213,44 +222,236 @@ static bool temLinhaDeVisao(int **mapa, int linhas, int colunas, Vector2 de, Vec
     return true;
 }
 
+// FUNÇÃO: inimigoBate (uso interno deste arquivo)
+// PARÂMETROS: mapa, linhas, colunas - o mapa; r - retângulo (hitbox do inimigo) a testar.
+// POR QUE: o inimigo não pode atravessar paredes nem portas trancadas (checarColisaoComMapa) e também não deve pisar nas portas abertas, que levariam a jogadora para outra fase.
+// PARA QUE SERVE: RETORNA true se o retângulo bate em parede, porta trancada ou porta aberta.
+static bool inimigoBate(int **mapa, int linhas, int colunas, Rectangle r){
+    if (checarColisaoComMapa(mapa, linhas, colunas, r)) return true;
+
+    int minX = (int)(r.x / MAPA_TILE_SIZE), maxX = (int)((r.x + r.width) / MAPA_TILE_SIZE);
+    int minY = (int)(r.y / MAPA_TILE_SIZE), maxY = (int)((r.y + r.height) / MAPA_TILE_SIZE);
+    if (minX < 0) minX = 0;
+    if (minY < 0) minY = 0;
+    if (maxX >= colunas) maxX = colunas - 1;
+    if (maxY >= linhas) maxY = linhas - 1;
+
+    for (int i = minY; i <= maxY; i++){
+        for (int j = minX; j <= maxX; j++){
+            if (mapa[i][j] != TILE_PORTA && mapa[i][j] != TILE_VOLTA) continue;
+            Rectangle bloco = { (float)(j * MAPA_TILE_SIZE), (float)(i * MAPA_TILE_SIZE), MAPA_TILE_SIZE, MAPA_TILE_SIZE };
+            if (CheckCollisionRecs(r, bloco)) return true;
+        }
+    }
+    return false;
+}
+
+// FUNÇÃO: centroDaHitboxEm (uso interno deste arquivo)
+// PARÂMETROS: i - inimigo (só o tamanho e a hitbox são usados); pos - posição do canto do sprite.
+// POR QUE: precisamos saber onde fica o CENTRO da hitbox tanto na posição atual quanto na posição de origem (spawn).
+// PARA QUE SERVE: RETORNA o centro da hitbox (centralizada na horizontal e colada na base do sprite) para a posição pos.
+static Vector2 centroDaHitboxEm(const Inimigo *i, Vector2 pos){
+    return (Vector2){ pos.x + i->tamanho / 2.0f, pos.y + i->tamanho - i->hitbox / 2.0f };
+}
+
+// FUNÇÃO: tileDoPonto (uso interno deste arquivo)
+// PARÂMETROS: p - ponto em pixels.
+// PARA QUE SERVE: RETORNA a linha e a coluna do tile onde o ponto está.
+static PosTile tileDoPonto(Vector2 p){
+    return (PosTile){ (int)(p.y / MAPA_TILE_SIZE), (int)(p.x / MAPA_TILE_SIZE) };
+}
+
+// FUNÇÃO: proximoPassoParaVoltar (uso interno deste arquivo)
+// PARÂMETROS: mapa, linhas, colunas - o mapa; origem - tile onde o inimigo está; destino - tile de origem dele (spawn); proximo - recebe o centro (em pixels) do próximo tile do caminho.
+// POR QUE: voltar em linha reta até o spawn travaria em paredes e quinas. Uma busca em largura (BFS) acha o caminho mais curto passando só por grama e terra.
+// PARA QUE SERVE: RETORNA true e preenche *proximo com o centro do primeiro tile do menor caminho até o destino; RETORNA false se não existe caminho ou se origem e destino são o mesmo tile.
+// COMPLEXIDADE: O(linhas * colunas) no pior caso (cada tile entra na fila no máximo uma vez).
+static bool proximoPassoParaVoltar(int **mapa, int linhas, int colunas, PosTile origem, PosTile destino, Vector2 *proximo){
+    if (origem.lin < 0 || origem.lin >= linhas || origem.col < 0 || origem.col >= colunas) return false;
+    if (destino.lin < 0 || destino.lin >= linhas || destino.col < 0 || destino.col >= colunas) return false;
+    if (origem.lin == destino.lin && origem.col == destino.col) return false;
+
+    int total = linhas * colunas;
+    int *anterior = (int *) malloc(total * sizeof(int)); // de qual tile viemos (-2 = ainda não visitado, -1 = é a origem)
+    int *fila = (int *) malloc(total * sizeof(int));
+    if (anterior == NULL || fila == NULL){
+        free(anterior);
+        free(fila);
+        return false;
+    }
+    for (int k = 0; k < total; k++) anterior[k] = -2;
+
+    const int dLin[4] = { 0, 0, -1, 1 };
+    const int dCol[4] = { 1, -1, 0, 0 };
+    int ini = origem.lin * colunas + origem.col;
+    int fim = destino.lin * colunas + destino.col;
+    int cabeca = 0, cauda = 0;
+    bool achou = false;
+
+    fila[cauda++] = ini;
+    anterior[ini] = -1;
+
+    while (cabeca < cauda && !achou){
+        int atual = fila[cabeca++];
+        int lin = atual / colunas, col = atual % colunas;
+
+        for (int k = 0; k < 4; k++){
+            int nl = lin + dLin[k], nc = col + dCol[k];
+            if (nl < 0 || nl >= linhas || nc < 0 || nc >= colunas) continue;
+
+            int idx = nl * colunas + nc;
+            if (anterior[idx] != -2) continue; // já visitado
+
+            int tipo = mapa[nl][nc];
+            if (tipo != TILE_GRAMA && tipo != TILE_TERRA) continue; // só anda no chão livre
+
+            anterior[idx] = atual;
+            if (idx == fim){ achou = true; break; }
+            fila[cauda++] = idx;
+        }
+    }
+
+    if (achou){
+        // Volta do destino até o tile logo depois da origem: esse é o primeiro passo do caminho.
+        int passo = fim;
+        while (anterior[passo] != ini) passo = anterior[passo];
+        *proximo = (Vector2){ (passo % colunas) * MAPA_TILE_SIZE + MAPA_TILE_SIZE / 2.0f, (passo / colunas) * MAPA_TILE_SIZE + MAPA_TILE_SIZE / 2.0f };
+    }
+
+    free(anterior);
+    free(fila);
+    return achou;
+}
+
+// FUNÇÃO: moverInimigo (uso interno deste arquivo)
+// PARÂMETROS: in - inimigo; mapa, linhas, colunas - o mapa; vx e vy - deslocamento deste quadro em pixels.
+// POR QUE: perseguir e voltar usam o mesmo movimento, com colisão em cada eixo separado (assim ele "desliza" nas paredes).
+// PARA QUE SERVE: move o inimigo. RETORNA true se ele realmente saiu do lugar.
+static bool moverInimigo(Inimigo *in, int **mapa, int linhas, int colunas, float vx, float vy){
+    Vector2 antes = in->pos;
+
+    float xAnterior = in->pos.x;
+    in->pos.x += vx;
+    if (inimigoBate(mapa, linhas, colunas, obterHitboxInimigo(in))) in->pos.x = xAnterior;
+
+    float yAnterior = in->pos.y;
+    in->pos.y += vy;
+    if (inimigoBate(mapa, linhas, colunas, obterHitboxInimigo(in))) in->pos.y = yAnterior;
+
+    return in->pos.x != antes.x || in->pos.y != antes.y;
+}
+
+// FUNÇÃO: animarInimigo
+// PARÂMETROS: i - inimigo; tempoPorQuadro - segundos que cada quadro do sprite sheet fica na tela.
+// POR QUE: o inimigo agora é um sprite sheet (4 quadros por linha) e precisa trocar de quadro com o tempo.
+// PARA QUE SERVE: avança o quadro atual quando o tempo acumulado passa de tempoPorQuadro. Chamada por atualizarInimigos (mapa) e pela main durante o combate.
+void animarInimigo(Inimigo *i, float tempoPorQuadro){
+    i->tempoAnimacao += GetFrameTime();
+    if (i->tempoAnimacao >= tempoPorQuadro){
+        i->tempoAnimacao = 0.0f;
+        i->frameAtual = (i->frameAtual + 1) % INIMIGO_COLUNAS;
+    }
+}
+
 // FUNÇÃO: atualizarInimigos
 // PARÂMETROS: vetor e qtd - os inimigos e quantos existem; fase - fase atual; j - jogadora (somente leitura); mapa, linhas, colunas - para colisão e visão.
 // POR QUE: os inimigos precisam reagir à jogadora, e essa lógica fica num lugar só (a main não testa um por um).
-// PARA QUE SERVE: para cada inimigo vivo da fase, verifica se a jogadora está dentro do raio de visão e sem parede no meio. Se sim, anda na direção dela (eixo X e Y separados, para deslizar nas paredes). Se não, fica parado.
-// COMPLEXIDADE: O(n * d), n = inimigos e d = distância em passos de 20px (constante pequena).
+// PARA QUE SERVE: para cada inimigo vivo da fase atual:
+//   1) se a jogadora está no raio de visão e sem parede no meio, ele a PERSEGUE;
+//   2) se a perdeu de vista, ele VOLTA ao ponto onde nasceu (spawn), andando pelo menor caminho livre, e para lá;
+//   3) já no spawn, fica parado (só animando).
+// Inimigos de outras fases são devolvidos ao spawn, para não ficarem parados no meio do caminho quando a jogadora voltar.
+// COMPLEXIDADE: O(n * (d + linhas * colunas)), n = inimigos e d = passos de 20px da linha de visão.
 void atualizarInimigos(Inimigo *vetor, int qtd, int fase, const Jogador *j, int **mapa, int linhas, int colunas){
     Rectangle hbJogador = obterHitbox(j);
     Vector2 centroJogador = { hbJogador.x + hbJogador.width / 2.0f, hbJogador.y + hbJogador.height / 2.0f };
 
     for (int k = 0; k < qtd; k++){
         Inimigo *in = &vetor[k];
+        bool estavaPerseguindo = in->perseguindo; // guarda o estado do quadro anterior (histerese da visão)
         in->perseguindo = false;
-        if (!in->ativo || in->fase != fase) continue;
 
-        Rectangle hb = obterHitboxInimigo(in);
-        Vector2 centro = { hb.x + hb.width / 2.0f, hb.y + hb.height / 2.0f };
+        if (!in->ativo) continue;
 
+        // Inimigo de outra fase: volta direto para o spawn (a jogadora não o vê).
+        if (in->fase != fase){
+            in->pos = in->spawn;
+            in->voltando = false;
+            continue;
+        }
+
+        Vector2 centro = centroDaHitboxEm(in, in->pos);
         float dx = centroJogador.x - centro.x;
         float dy = centroJogador.y - centro.y;
         float dist = sqrtf(dx * dx + dy * dy);
 
-        // Perdeu de vista: longe demais ou com parede no meio -> para.
-        if (dist > in->raioVisao || dist < 1.0f) continue;
-        if (!temLinhaDeVisao(mapa, linhas, colunas, centro, centroJogador)) continue;
+        // Quem já está perseguindo só desiste um pouco mais longe do que o raio de visão normal.
+        float raio = in->raioVisao * (estavaPerseguindo ? INIMIGO_FATOR_PERDA : 1.0f);
 
-        in->perseguindo = true;
+        float vx = 0.0f, vy = 0.0f; // direção do movimento (para escolher a linha da animação)
+        bool andou = false;
 
-        // Direção normalizada (tamanho 1) vezes a velocidade.
-        float vx = dx / dist * in->velocidade;
-        float vy = dy / dist * in->velocidade;
+        if (dist <= raio && dist >= 1.0f && temLinhaDeVisao(mapa, linhas, colunas, centro, centroJogador)){
+            // 1) PERSEGUINDO: direção normalizada (tamanho 1) vezes a velocidade.
+            in->perseguindo = true;
+            in->voltando = false;
+            vx = dx / dist * in->velocidade;
+            vy = dy / dist * in->velocidade;
+            andou = moverInimigo(in, mapa, linhas, colunas, vx, vy);
 
-        float xAnterior = in->pos.x;
-        in->pos.x += vx;
-        if (checarColisaoComMapa(mapa, linhas, colunas, obterHitboxInimigo(in))) in->pos.x = xAnterior;
+        } else {
+            // Perdeu a jogadora de vista: se não está no spawn, começa/continua a voltar.
+            float rx = in->spawn.x - in->pos.x;
+            float ry = in->spawn.y - in->pos.y;
+            float distSpawn = sqrtf(rx * rx + ry * ry);
 
-        float yAnterior = in->pos.y;
-        in->pos.y += vy;
-        if (checarColisaoComMapa(mapa, linhas, colunas, obterHitboxInimigo(in))) in->pos.y = yAnterior;
+            if (distSpawn <= in->velocidade){
+                // 3) CHEGOU: encaixa exatamente no spawn e para.
+                in->pos = in->spawn;
+                in->voltando = false;
+            } else {
+                // 2) VOLTANDO: segue o caminho livre até o tile do spawn e, no tile final, vai reto ao ponto exato.
+                in->voltando = true;
+                Vector2 alvo = centroDaHitboxEm(in, in->spawn);
+                Vector2 proximo = alvo;
+                PosTile tileAtual = tileDoPonto(centro);
+                PosTile tileSpawn = tileDoPonto(alvo);
+
+                bool mesmoTile = (tileAtual.lin == tileSpawn.lin && tileAtual.col == tileSpawn.col);
+                if (!mesmoTile && !proximoPassoParaVoltar(mapa, linhas, colunas, tileAtual, tileSpawn, &proximo)){
+                    // Sem caminho (não deveria acontecer): volta de vez, para ele nunca ficar preso.
+                    in->pos = in->spawn;
+                    in->voltando = false;
+                } else {
+                    float px = proximo.x - centro.x;
+                    float py = proximo.y - centro.y;
+                    float distPasso = sqrtf(px * px + py * py);
+
+                    if (distPasso > 0.01f){
+                        float passo = (distPasso < in->velocidade) ? distPasso : in->velocidade; // não passa do ponto
+                        vx = px / distPasso * passo;
+                        vy = py / distPasso * passo;
+                        andou = moverInimigo(in, mapa, linhas, colunas, vx, vy);
+                        if (!andou){ // travou numa quina: encaixa no spawn em vez de ficar preso
+                            in->pos = in->spawn;
+                            in->voltando = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Escolhe a linha do sprite sheet pela direção em que ele está indo.
+        if (andou){
+            if (fabsf(vx) > fabsf(vy)){
+                in->linhaAnimacao = 2;          // de lado
+                in->espelharSprite = (vx > 0);  // o sprite de lado olha para a esquerda; indo para a direita, espelha
+            } else {
+                in->linhaAnimacao = (vy > 0) ? 0 : 1; // descendo = frente, subindo = costas
+                in->espelharSprite = false;
+            }
+        }
+        animarInimigo(in, andou ? INIMIGO_TEMPO_QUADRO_ANDANDO : INIMIGO_TEMPO_QUADRO_PARADO);
     }
 }
 // FUNÇÃO: inimigoTocado
@@ -300,17 +501,28 @@ void desenharJogador(const Jogador *j){
 // FUNÇÃO: desenharSpriteInimigo
 // PARÂMETROS: i - inimigo (somente leitura); destino - retângulo da tela onde o sprite deve caber.
 // POR QUE: o mapa e a tela de combate desenham o inimigo em tamanhos diferentes, e sprites que ainda não existem precisam de um substituto.
-// PARA QUE SERVE: desenha a imagem do inimigo dentro de destino, sem deformar (mantém a proporção), centralizada na horizontal e colada na base. Se o inimigo ainda não tem sprite, desenha um quadrado colorido com o nome dele.
+// PARA QUE SERVE: desenha o QUADRO atual do sprite sheet do inimigo (coluna = frameAtual, linha = linhaAnimacao) dentro de destino, sem deformar (mantém a proporção), centralizado na horizontal e colado na base. Se o inimigo ainda não tem sprite, desenha um quadrado colorido com o nome dele.
 void desenharSpriteInimigo(const Inimigo *i, Rectangle destino){
     if (IsTextureValid(i->textura)){
-        // Escala em que a imagem inteira cabe em destino (a menor das duas razões).
-        float escalaX = destino.width / i->textura.width;
-        float escalaY = destino.height / i->textura.height;
+        // Tamanho de um quadro dentro do sprite sheet (INIMIGO_COLUNAS x INIMIGO_LINHAS).
+        float larguraQuadro = (float)i->textura.width / INIMIGO_COLUNAS;
+        float alturaQuadro = (float)i->textura.height / INIMIGO_LINHAS;
+
+        // Garante que coluna e linha nunca saiam da grade, mesmo se a imagem tiver menos quadros do que o esperado.
+        int coluna = i->frameAtual % INIMIGO_COLUNAS;
+        int linha = i->linhaAnimacao;
+        if (linha < 0 || linha >= INIMIGO_LINHAS) linha = 0;
+
+        // Largura negativa no recorte faz a Raylib espelhar a imagem horizontalmente.
+        Rectangle fonte = { coluna * larguraQuadro, linha * alturaQuadro, i->espelharSprite ? -larguraQuadro : larguraQuadro, alturaQuadro };
+
+        // Escala em que o QUADRO inteiro cabe em destino (a menor das duas razões), sem deformar.
+        float escalaX = destino.width / larguraQuadro;
+        float escalaY = destino.height / alturaQuadro;
         float escala = (escalaX < escalaY) ? escalaX : escalaY;
 
-        float largura = i->textura.width * escala;
-        float altura = i->textura.height * escala;
-        Rectangle fonte = { 0, 0, (float)i->textura.width, (float)i->textura.height };
+        float largura = larguraQuadro * escala;
+        float altura = alturaQuadro * escala;
         Rectangle dest = { destino.x + (destino.width - largura) / 2.0f, destino.y + destino.height - altura, largura, altura };
         DrawTexturePro(i->textura, fonte, dest, (Vector2){ 0, 0 }, 0.0f, WHITE);
         return;

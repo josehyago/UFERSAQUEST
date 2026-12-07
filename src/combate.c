@@ -4,6 +4,7 @@
 #include <string.h>
 #include "combate.h"
 #include "ui.h"
+#include "ranking.h"
 
 // FUNÇÃO: definirPergunta (uso interno deste arquivo)
 // PARÂMETROS: p - pergunta a preencher; texto - enunciado; op0 a op3 - as quatro alternativas;
@@ -56,29 +57,36 @@ static bool lerLinhaPergunta(char *linha, Pergunta *p){
     return true;
 }
 
-// FUNÇÃO: criarBancoPerguntas
-// PARÂMETROS: qtdPerguntas - ponteiro que recebe quantas perguntas foram criadas (parâmetro de saída).
-// POR QUE: o banco fica no heap (malloc), então pode crescer no futuro (ex: ler perguntas de arquivo).
-// PARA QUE SERVE: aloca dinamicamente o vetor de perguntas e o preenche. RETORNA o vetor, ou NULL se faltar memória. Quem chamar deve liberar com liberarBancoPerguntas.
-Pergunta* criarBancoPerguntas(int *qtdPerguntas){
+// FUNÇÃO: lerCabecalhoSecao (uso interno deste arquivo)
+// PARÂMETROS: linha - linha já sem espaços nas pontas; id - recebe o número da seção (parâmetro de saída).
+// POR QUE: o perguntas.txt é dividido em seções, uma por inimigo, e cada seção começa com uma linha "#número" (ex: "#1 Bug de C"). Depois do número, o resto da linha é só comentário.
+// PARA QUE SERVE: RETORNA true se a linha é um cabeçalho de seção e coloca o número em *id.
+static bool lerCabecalhoSecao(const char *linha, int *id){
+    if (linha[0] != '#') return false;
+
+    char *fim = NULL;
+    long numero = strtol(linha + 1, &fim, 10);
+    if (fim == linha + 1) return false; // "#" sem número não é cabeçalho
+
+    *id = (int)numero;
+    return true;
+}
+
+// FUNÇÃO: lerPerguntasDaSecao (uso interno deste arquivo)
+// PARÂMETROS: idInimigo - número da seção a ler; qtdPerguntas - recebe quantas perguntas foram lidas (parâmetro de saída).
+// POR QUE: cada inimigo tem as suas perguntas. O arquivo é lido de cima para baixo: se o cabeçalho é o do inimigo (ex: "#1" = Bug de C), lê as perguntas e respostas dele até o próximo cabeçalho; senão, ignora as linhas e segue procurando o número dos outros inimigos.
+// PARA QUE SERVE: RETORNA o vetor (malloc/realloc) com as perguntas da seção, ou NULL se a seção não existe, está vazia ou o arquivo não abre. Linhas em branco e linhas começando com "//" são ignoradas.
+static Pergunta *lerPerguntasDaSecao(int idInimigo, int *qtdPerguntas){
     *qtdPerguntas = 0;
 
-    FILE *arquivo = fopen("perguntas.txt", "r");
+    FILE *arquivo = fopen(ARQUIVO_PERGUNTAS, "r");
     if (arquivo == NULL){
-        printf("Erro ao abrir o arquivo de perguntas!\n");
+        printf("Erro ao abrir o arquivo %s!\n", ARQUIVO_PERGUNTAS);
         return NULL;
     }
 
-    // Primeira linha: quantas perguntas o arquivo promete ter (é só a capacidade; o que vale é o que for lido de verdade).
-    int capacidade = 0;
-    if (fscanf(arquivo, "%d", &capacidade) != 1 || capacidade <= 0){
-        printf("perguntas.txt: a primeira linha deve ser a quantidade de perguntas.\n");
-        fclose(arquivo);
-        return NULL;
-    }
-
-    // calloc zera a memória: nenhuma pergunta fica com lixo, mesmo se algo der errado na leitura.
-    Pergunta *banco = (Pergunta*) calloc(capacidade, sizeof(Pergunta));
+    int capacidade = 8; // começa pequeno e dobra quando enche
+    Pergunta *banco = (Pergunta *) malloc(capacidade * sizeof(Pergunta));
     if (banco == NULL){
         printf("Erro ao alocar memoria para as perguntas!\n");
         fclose(arquivo);
@@ -86,24 +94,65 @@ Pergunta* criarBancoPerguntas(int *qtdPerguntas){
     }
 
     char linha[600];
-    fgets(linha, sizeof(linha), arquivo); // descarta o resto da primeira linha (a quebra de linha depois do número)
-
     int lidas = 0;
-    while (lidas < capacidade && fgets(linha, sizeof(linha), arquivo) != NULL){
-        if (removerEspacos(linha)[0] == '\0') continue; // pula linha em branco
+    bool primeiraLinha = true;
+    bool naSecao = false;      // true enquanto estamos lendo a seção do inimigo
+    bool achouSecao = false;   // true depois que a seção do inimigo começou
 
-        if (lerLinhaPergunta(linha, &banco[lidas])) lidas++;
-        else printf("perguntas.txt: linha ignorada (formato invalido).\n");
+    while (fgets(linha, sizeof(linha), arquivo) != NULL){
+        char *texto = linha;
+        if (primeiraLinha){
+            // Alguns editores gravam um BOM (3 bytes invisíveis) no início do arquivo.
+            if ((unsigned char)texto[0] == 0xEF && (unsigned char)texto[1] == 0xBB && (unsigned char)texto[2] == 0xBF) texto += 3;
+            primeiraLinha = false;
+        }
+        texto = removerEspacos(texto);
+
+        if (texto[0] == '\0' || (texto[0] == '/' && texto[1] == '/')) continue; // linha em branco ou comentário
+
+        int idLido;
+        if (lerCabecalhoSecao(texto, &idLido)){
+            if (achouSecao) break;         // acabou a seção do inimigo: o resto do arquivo é de outros inimigos
+            naSecao = (idLido == idInimigo);
+            achouSecao = naSecao;
+            continue;
+        }
+
+        if (!naSecao) continue;            // pergunta de outro inimigo: pula
+
+        // Garante espaço no vetor antes de gravar mais uma pergunta.
+        if (lidas == capacidade){
+            Pergunta *maior = (Pergunta *) realloc(banco, 2 * capacidade * sizeof(Pergunta));
+            if (maior == NULL) break;      // sem memória: usa as que já foram lidas
+            banco = maior;
+            capacidade *= 2;
+        }
+
+        if (lerLinhaPergunta(texto, &banco[lidas])) lidas++;
+        else printf("%s: linha ignorada na secao #%d (formato invalido).\n", ARQUIVO_PERGUNTAS, idInimigo);
     }
     fclose(arquivo);
 
     if (lidas == 0){
-        printf("perguntas.txt: nenhuma pergunta valida encontrada.\n");
         free(banco);
         return NULL;
     }
 
     *qtdPerguntas = lidas; // usa a quantidade REAL lida (evita índice fora do vetor e divisão por zero no %)
+    return banco;
+}
+
+// FUNÇÃO: criarBancoPerguntas
+// PARÂMETROS: idInimigo - número do inimigo (= fase dele); qtdPerguntas - recebe quantas perguntas foram carregadas (parâmetro de saída).
+// POR QUE: antes todos os inimigos dividiam as mesmas perguntas; agora cada um lê só a sua seção do perguntas.txt. Se o inimigo ainda não tem seção, usa a seção geral (#0), para o jogo nunca ficar sem pergunta.
+// PARA QUE SERVE: aloca dinamicamente o vetor de perguntas do inimigo. RETORNA o vetor, ou NULL se não achou nada. Quem chamar deve liberar com liberarBancoPerguntas.
+Pergunta* criarBancoPerguntas(int idInimigo, int *qtdPerguntas){
+    Pergunta *banco = lerPerguntasDaSecao(idInimigo, qtdPerguntas);
+
+    if (banco == NULL && idInimigo != ID_PERGUNTAS_GERAIS){
+        printf("%s: inimigo #%d sem perguntas, usando a secao geral (#%d).\n", ARQUIVO_PERGUNTAS, idInimigo, ID_PERGUNTAS_GERAIS);
+        banco = lerPerguntasDaSecao(ID_PERGUNTAS_GERAIS, qtdPerguntas);
+    }
     return banco;
 }
 
@@ -117,30 +166,34 @@ void liberarBancoPerguntas(Pergunta *banco){
 
 // FUNÇÃO: inicializarCombate
 // PARÂMETROS: c - estado do combate a preencher.
-// POR QUE: antes, essas variáveis ficavam soltas na main; agora ficam juntas numa struct.
-// PARA QUE SERVE: cria o banco de perguntas e zera pergunta atual, temporizador e mensagem. RETORNA false se não conseguiu criar o banco.
-bool inicializarCombate(EstadoCombate *c){
-    c->banco = criarBancoPerguntas(&c->qtdPerguntas);
-    c->perguntaAtual = 0;
-    iniciarCombate(c); // se o banco falhou, qtdPerguntas é 0 e o laço interno não faz nada
-    return c->banco != NULL;
+// POR QUE: antes, essas variáveis ficavam soltas na main; agora ficam juntas numa struct. As perguntas não são mais carregadas aqui: cada batalha carrega as do seu inimigo (iniciarCombate).
+// PARA QUE SERVE: deixa o estado zerado e sem banco de perguntas.
+void inicializarCombate(EstadoCombate *c){
+    *c = (EstadoCombate){ 0 };
+    c->corMensagem = BLANK;
 }
 
 // FUNÇÃO: iniciarCombate
-// PARÂMETROS: c - estado do combate (o banco de perguntas já deve existir).
-// POR QUE: inicializarCombate roda uma vez por partida, mas cada batalha precisa começar "limpa": sem o resto do cronômetro, sem mensagem antiga e sem alternativas escondidas na batalha anterior.
-// PARA QUE SERVE: chamada na hora em que a jogadora encosta num inimigo. Zera o cronômetro, a mensagem e esconde nenhuma alternativa. A pergunta atual NÃO volta ao início: segue a rotação do banco.
-void iniciarCombate(EstadoCombate *c){
-    // Todas as alternativas voltam a ficar visíveis.
-    for (int p = 0; p < c->qtdPerguntas; p++){
-        for (int k = 0; k < 4; k++) c->banco[p].opcaoOculta[k] = false;
+// PARÂMETROS: c - estado do combate; idInimigo - número do inimigo que a jogadora tocou (= fase dele).
+// POR QUE: cada batalha precisa começar "limpa" e com as perguntas do inimigo certo: sem o resto do cronômetro, sem mensagem antiga e sem alternativas escondidas.
+// PARA QUE SERVE: chamada na hora em que a jogadora encosta num inimigo. Descarta o banco da batalha anterior, carrega o banco do inimigo, sorteia a primeira pergunta e zera cronômetro e mensagem. RETORNA false se não existir nenhuma pergunta para usar.
+bool iniciarCombate(EstadoCombate *c, int idInimigo){
+    liberarBancoPerguntas(c->banco); // o banco da batalha anterior (se houver)
+    c->banco = criarBancoPerguntas(idInimigo, &c->qtdPerguntas);
+    if (c->banco == NULL){
+        c->qtdPerguntas = 0;
+        return false;
     }
+
+    c->idInimigo = idInimigo;
+    c->perguntaAtual = GetRandomValue(0, c->qtdPerguntas - 1); // começa numa pergunta qualquer; depois segue a ordem do arquivo
 
     c->tempoMensagem = 0.0f;
     c->tempoRestante = TEMPO_LIMITE_PERGUNTA; // cronômetro cheio
     c->mensagem[0] = '\0';
     c->corMensagem = BLANK;
     c->mudarPergunta = false;
+    return true;
 }
 
 // FUNÇÃO: liberarCombate
@@ -155,7 +208,7 @@ void liberarCombate(EstadoCombate *c){
 // FUNÇÃO: resolverTurno
 // PARÂMETROS: j - jogador; i - inimigo; c - estado do combate; escolha - alternativa escolhida (0 a 3).
 // POR QUE: acertou, o inimigo perde vida; errou, o jogador perde.
-// PARA QUE SERVE: aplica o dano, atualiza o score, esconde a alternativa errada, prepara a mensagem e liga o temporizador de exibição. RETORNA true se a batalha acabou (alguém chegou a 0 HP).
+// PARA QUE SERVE: aplica o dano, soma ao score de 100 a 300 pontos conforme o tempo que sobrava no cronômetro, esconde a alternativa errada, prepara a mensagem e liga o temporizador de exibição. RETORNA true se a batalha acabou (alguém chegou a 0 HP).
 bool resolverTurno(Jogador *j, Inimigo *i, EstadoCombate *c, int escolha){
     Pergunta *p = &c->banco[c->perguntaAtual];
 
@@ -163,7 +216,7 @@ bool resolverTurno(Jogador *j, Inimigo *i, EstadoCombate *c, int escolha){
         // Acertou: o inimigo perde vida e o jogador ganha pontos.
         i->hp -= DANO_POR_TURNO;
         if (i->hp < 0) i->hp = 0;
-        j->score += 10;
+        j->score += calcularPontosPorTempo(c->tempoRestante, TEMPO_LIMITE_PERGUNTA); // quanto mais rápido, mais pontos
 
         snprintf(c->mensagem, sizeof(c->mensagem), "%s", "RESPOSTA CORRETA! Dano no Inimigo!");
         c->corMensagem = GREEN;

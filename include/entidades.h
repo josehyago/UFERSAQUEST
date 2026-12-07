@@ -13,8 +13,16 @@
 #define STAMINA_MIN_PARA_CORRER 25.0f // depois de exausta, precisa recuperar isso para correr de novo
 #define MULT_CORRIDA 1.7f            // multiplicador de velocidade ao correr
 
-#define INIMIGO_VELOCIDADE 2.5f   // pixels por frame (menor que a da jogadora, 4.0, para ela poder fugir)
+#define INIMIGO_VELOCIDADE 2.5f   // pixels por frame (menor que a da jogadora, 5.5, para ela poder fugir)
 #define INIMIGO_RAIO_VISAO 350.0f // distância máxima em que ele enxerga a jogadora
+#define INIMIGO_FATOR_PERDA 1.25f // depois de começar a perseguir, só desiste se ela passar de raio x fator (evita ficar "piscando" na borda da visão)
+
+// A imagem de cada inimigo é um sprite sheet 4 colunas x 3 linhas, igual ao da caloura:
+// linha 0 = de frente (descendo), linha 1 = de costas (subindo), linha 2 = de lado (olhando para a esquerda).
+#define INIMIGO_COLUNAS 4
+#define INIMIGO_LINHAS 3
+#define INIMIGO_TEMPO_QUADRO_PARADO 0.25f   // segundos por quadro da animação parado (flutuando)
+#define INIMIGO_TEMPO_QUADRO_ANDANDO 0.12f  // segundos por quadro ao perseguir ou voltar
 
 // Cria as características do jogador
 struct Jogador{
@@ -56,6 +64,13 @@ typedef struct{
     float velocidade;   // pixels por frame ao perseguir
     float raioVisao;    // distância máxima de visão
     bool perseguindo;   // true no frame em que está vendo e seguindo a jogadora
+    bool voltando;      // true enquanto retorna ao ponto de origem (spawn) depois de perder a jogadora de vista
+
+    // Animação do sprite sheet (mesma ideia da jogadora)
+    int frameAtual;        // coluna do quadro atual (0 a INIMIGO_COLUNAS - 1)
+    float tempoAnimacao;   // acumula o tempo para trocar de quadro
+    int linhaAnimacao;     // 0 = frente, 1 = costas, 2 = lado
+    bool espelharSprite;   // true = espelha na horizontal (o sprite de lado olha para a esquerda)
 } Inimigo;
 
 // Funções de entidades
@@ -68,6 +83,7 @@ Rectangle obterHitbox(const Jogador *j);
 Rectangle obterHitboxInimigo(const Inimigo *i);
 int inimigoTocado(const Jogador *j, const Inimigo *i, int qtd, int fase);
 void desenharJogador(const Jogador *j);
+void animarInimigo(Inimigo *i, float tempoPorQuadro);
 void desenharSpriteInimigo(const Inimigo *i, Rectangle destino);
 void desenharInimigos(const Inimigo *i, int qtd, int fase);
 void desenharBarraStamina(const Jogador *j);

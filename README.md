@@ -31,7 +31,27 @@ PC (Windows/Linux) — desenvolvido em C com a biblioteca Raylib.
 | :---: | :---: | :---: |
 | **WASD/SETAS** | - | Movimentação do personagem no mapa (4 direções: Cima, Baixo, Esquerda, Direita) |
 | **1, 2, 3, 4** | - | Selecionar a resposta da pergunta durante a tela de combate |
-| **ESC** | - | Pausar ou voltar ao menu inicial |
+| **SHIFT** | - | Correr (gasta stamina) |
+| **TAB** | - | Abrir/fechar o inventário |
+| **ENTER** | - | Pegar item do chão / confirmar nos menus |
+| **ESC** | - | Pausar ou voltar |
+
+---
+
+## PERGUNTAS DOS INIMIGOS
+Cada inimigo tem as suas próprias perguntas, no arquivo `src/perguntas.txt`. O arquivo é dividido em seções que começam com `#número` (o número do inimigo é o da fase dele: `#1` = Bug de C, `#4` = Loop Infinito, `#6` = Segfault Sombrio...). Ao encostar num inimigo, o jogo procura a seção dele e lê só as perguntas dali:
+
+```
+#1 Bug de C
+Qual estrutura segue o conceito FIFO? | 1) Pilha | 2) Fila | 3) Árvore | 4) Grafo | 1
+```
+
+Formato de cada linha: `Enunciado | Opção 1 | Opção 2 | Opção 3 | Opção 4 | Resposta certa (0 a 3)`. Linhas começando com `//` são comentários. Inimigo sem seção própria usa as perguntas da seção `#0` (gerais). Para dar perguntas a um inimigo novo, é só criar a seção `#número` dele.
+
+---
+
+## RANKING
+Antes de jogar, a jogadora digita o nome. Cada resposta certa vale de 100 a 300 pontos (100 + bônus de até 200 conforme o tempo que sobrava no cronômetro de 10 s). Ao fim da partida (derrota ou vitória) a pontuação entra no ranking, guardado em `src/ranking.txt` (uma linha `pontuacao;nome` por registro, top 10). O ranking pode ser visto no menu inicial.
 
 ---
 

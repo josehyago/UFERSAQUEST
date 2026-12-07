@@ -39,18 +39,19 @@ static void desenharOpcoes(const char *titulo, const char *opcoes[], int qtdOpco
 // MENU INICIAL
 
 AcaoMenu atualizarMenuInicial(int *opcao){
-    if (navegarOpcoes(opcao, 2)){
+    if (navegarOpcoes(opcao, 3)){
         if (*opcao == 0) return ACAO_NOVO_JOGO;
-        if (*opcao == 1) return ACAO_SAIR;
+        if (*opcao == 1) return ACAO_RANKING;
+        if (*opcao == 2) return ACAO_SAIR;
     }
     return ACAO_NENHUMA;
 }
 
 void desenharMenuInicial(int opcao, int larguraTela, int alturaTela){
-    const char *opcoes[] = { "Novo Jogo", "Sair do Jogo" };
+    const char *opcoes[] = { "Novo Jogo", "Ranking", "Sair do Jogo" };
 
     DrawRectangle(0, 0, larguraTela, alturaTela, DARKBLUE); // Fundo do menu
-    desenharOpcoes("UFERSAQUEST", opcoes, 2, opcao, alturaTela);
+    desenharOpcoes("UFERSAQUEST", opcoes, 3, opcao, alturaTela);
 }
 
 // MENU DE PAUSA
